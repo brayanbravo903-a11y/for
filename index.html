@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Rosa Luminosa · 2027</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500;1,600&family=Quicksand:wght@500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 48%, #22071b 0%, #09030d 62%, #030106 100%);
+      font-family: "Quicksand", -apple-system, BlinkMacSystemFont, sans-serif;
+      color: #fff;
+      touch-action: none;
+    }
+    canvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+    }
+    .hud {
+      position: fixed;
+      bottom: 18px;
+      left: 16px;
+      right: 16px;
+      display: flex;
+      justify-content: center;
+      gap: 10px;
+      z-index: 12;
+      pointer-events: none;
+    }
+    .btn {
+      pointer-events: auto;
+      background: rgba(18, 8, 22, 0.82);
+      border: 1px solid rgba(255, 165, 212, 0.55);
+      color: #ffeef7;
+      font-family: "Quicksand", sans-serif;
+      font-weight: 700;
+      font-size: 0.76rem;
+      letter-spacing: 0.08em;
+      padding: 8px 16px;
+      border-radius: 999px;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+    }
+    .btn.active {
+      background: rgba(236, 72, 153, 0.45);
+      border-color: rgba(255, 225, 242, 0.9);
+    }
+    .status {
+      position: fixed;
+      top: 16px;
+      left: 18px;
+      font-family: "Cormorant Garamond", Georgia, serif;
+      font-style: italic;
+      font-size: 1.08rem;
+      color: rgba(255, 226, 242, 0.88);
+      pointer-events: none;
+      z-index: 10;
+      text-shadow: 0 0 12px rgba(255, 85, 168, 0.6);
+    }
+  </style>
+</head>
+<body>
+  <div class="status" id="status">bloom 0%</div>
+  <canvas id="c"></canvas>
+
+  <div class="hud">
+    <button class="btn active" id="tourBtn">Zoom automático</button>
+    <button class="btn" id="replayBtn">Florecer</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from "https://unpkg.com/three@0.165.0/build/three.module.js";
+
+    const canvas = document.getElementById("c");
+    const statusEl = document.getElementById("status");
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x060309, 0.016);
+
+    const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 140);
+    camera.position.set(0, 1.4, 9.8);
+
+    function makePetalTexture(variant = 0) {
+      const w = 512, h = 512;
+      const cv = document.createElement("canvas");
+      cv.width = w;
+      cv.height = h;
+      const g = cv.getContext("2d");
+
+      const grad = g.createLinearGradient(0, h, 0, 0);
+      if (variant === 0) {
+        grad.addColorStop(0, "#4a0525");
+        grad.addColorStop(0.36, "#be185d");
+        grad.addColorStop(0.76, "#f472b6");
+        grad.addColorStop(1, "#fff1f7");
+      } else if (variant === 1) {
+        grad.addColorStop(0, "#5c0932");
+        grad.addColorStop(0.40, "#db2777");
+        grad.addColorStop(0.80, "#f9a8d4");
+        grad.addColorStop(1, "#fff7ed");
+      } else {
+        grad.addColorStop(0, "#3b072e");
+        grad.addColorStop(0.42, "#9d174d");
+        grad.addColorStop(0.82, "#ec4899");
+        grad.addColorStop(1, "#ffe4f1");
+      }
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+
+      g.strokeStyle = "rgba(255, 240, 248, 0.25)";
+      g.lineWidth = 2;
+      for (let i = -3; i <= 3; i++) {
+        g.beginPath();
+        g.moveTo(w * 0.5, h * 0.99);
+        g.quadraticCurveTo(w * (0.5 + i * 0.08), h * 0.5, w * (0.5 + i * 0.14), h * 0.05);
+        g.stroke();
+      }
+
+      const side = g.createLinearGradient(0, 0, w, 0);
+      side.addColorStop(0, "rgba(24, 0, 14, 0.42)");
+      side.addColorStop(0.5, "rgba(255, 255, 255, 0.10)");
+      side.addColorStop(1, "rgba(24, 0, 14, 0.42)");
+      g.fillStyle = side;
+      g.fillRect(0, 0, w, h);
+
+      const tex = new THREE.CanvasTexture(cv);
+      tex.anisotropy = 4;
+      return tex;
+    }
+
+    const petalTextures = [makePetalTexture(0), makePetalTexture(1), makePetalTexture(2)];
+
+    function createPetalGeometry(width, height, cup) {
+      const geom = new THREE.PlaneGeometry(width, height, 16, 18);
+      const pos = geom.attributes.position;
+      const uv = geom.attributes.uv;
+      for (let i = 0; i < pos.count; i++) {
+        const u = uv.getX(i);
+        const v = uv.getY(i);
+        const xNorm = (u - 0.5) * 2;
+        const shape = Math.sin(Math.pow(v, 0.56) * Math.PI * 0.94);
+        const x = xNorm * (width * 0.52) * (0.24 + shape * 0.76);
+        const y = v * height;
+        const cupZ = -(1 - xNorm * xNorm) * cup * Math.sin(v * Math.PI * 0.85);
+        const rimCurl = Math.pow(v, 2.8) * 0.34;
+        pos.setXYZ(i, x, y, cupZ + rimCurl);
+      }
+      geom.computeVertexNormals();
+      return geom;
+    }
+
+    const roseGroup = new THREE.Group();
+    roseGroup.position.set(0, -0.85, 0);
+    scene.add(roseGroup);
+
+    const headGroup = new THREE.Group();
+    headGroup.position.set(0, 0.95, 0);
+    roseGroup.add(headGroup);
+
+    const goldenAngle = 2.39996323;
+    const rings = [
+      { count: 5,  r: 0.10, w: 0.90, h: 1.16, closedTilt: 0.04, openTilt: 0.44, cup: 0.24, y: 0.20 },
+      { count: 7,  r: 0.22, w: 1.12, h: 1.28, closedTilt: 0.10, openTilt: 0.72, cup: 0.28, y: 0.13 },
+      { count: 9,  r: 0.36, w: 1.32, h: 1.38, closedTilt: 0.16, openTilt: 0.98, cup: 0.32, y: 0.06 },
+      { count: 11, r: 0.50, w: 1.50, h: 1.46, closedTilt: 0.22, openTilt: 1.22, cup: 0.35, y: -0.01 },
+      { count: 13, r: 0.64, w: 1.66, h: 1.52, closedTilt: 0.28, openTilt: 1.40, cup: 0.36, y: -0.08 }
+    ];
+
+    const petalPivots = [];
+    let idx = 0;
+
+    rings.forEach((ring, ri) => {
+      const geo = createPetalGeometry(ring.w, ring.h, ring.cup);
+      for (let i = 0; i < ring.count; i++) {
+        const mat = new THREE.MeshBasicMaterial({
+          map: petalTextures[(i + ri) % petalTextures.length],
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.97
+        });
+        const angle = idx * goldenAngle;
+        idx++;
+
+        const pivot = new THREE.Group();
+        pivot.position.set(Math.cos(angle) * ring.r, ring.y, Math.sin(angle) * ring.r);
+        pivot.rotation.y = -angle + Math.PI / 2;
+        pivot.add(new THREE.Mesh(geo, mat));
+        headGroup.add(pivot);
+        petalPivots.push({
+          pivot,
+          baseR: ring.r,
+          angle,
+          y: ring.y,
+          closedTilt: ring.closedTilt,
+          openTilt: ring.openTilt,
+          delay: ri * 0.11
+        });
+      }
+    });
+
+    const stemMat = new THREE.MeshBasicMaterial({
+      color: 0x34d399,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.65
+    });
+    const stemCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0.90, 0),
+      new THREE.Vector3(0, 0.05, 0),
+      new THREE.Vector3(0, -1.1, 0),
+      new THREE.Vector3(0, -2.65, 0)
+    ]);
+    roseGroup.add(new THREE.Mesh(new THREE.TubeGeometry(stemCurve, 24, 0.06, 7, false), stemMat));
+
+    function makeLeaf(len, wid) {
+      const geo = new THREE.PlaneGeometry(wid, len, 10, 12);
+      const pos = geo.attributes.position;
+      const uv = geo.attributes.uv;
+      for (let i = 0; i < pos.count; i++) {
+        const u = (uv.getX(i) - 0.5) * 2;
+        const v = uv.getY(i);
+        const shape = Math.sin(v * Math.PI) * (1 - v * 0.15);
+        pos.setX(i, u * wid * 0.5 * shape);
+        pos.setY(i, v * len);
+        pos.setZ(i, -(u * u) * 0.08);
+      }
+      geo.computeVertexNormals();
+      return new THREE.Mesh(geo, stemMat);
+    }
+
+    const leafL = makeLeaf(1.42, 0.82);
+    leafL.position.set(0, -0.35, 0);
+    leafL.rotation.set(0.24, -0.15, 1.15);
+    roseGroup.add(leafL);
+
+    const leafR = makeLeaf(1.48, 0.86);
+    leafR.position.set(0, -0.78, 0);
+    leafR.rotation.set(0.24, 0.15, -1.15);
+    roseGroup.add(leafR);
+
+    const pCount = 1400;
+    const pPos = new Float32Array(pCount * 3);
+    for (let i = 0; i < pCount * 3; i++) pPos[i] = (Math.random() - 0.5) * 28;
+    const particles = new THREE.Points(
+      new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(pPos, 3)),
+      new THREE.PointsMaterial({ color: 0xffb6dc, size: 0.10, transparent: true, opacity: 0.62, depthWrite: false })
+    );
+    scene.add(particles);
+
+    let autoTour = true;
+    let userYaw = 0, userPitch = 0.15, dragging = false, px = 0, py = 0;
+    let bloomStart = performance.now();
+
+    const tourBtn = document.getElementById("tourBtn");
+    tourBtn.addEventListener("click", () => {
+      autoTour = !autoTour;
+      tourBtn.classList.toggle("active", autoTour);
+    });
+    document.getElementById("replayBtn").addEventListener("click", () => {
+      bloomStart = performance.now();
+    });
+
+    canvas.addEventListener("pointerdown", (e) => {
+      dragging = true;
+      autoTour = false;
+      tourBtn.classList.remove("active");
+      px = e.clientX; py = e.clientY;
+    });
+    window.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      userYaw += (e.clientX - px) * 0.008;
+      userPitch = Math.max(-0.35, Math.min(0.85, userPitch + (e.clientY - py) * 0.005));
+      px = e.clientX; py = e.clientY;
+    });
+    window.addEventListener("pointerup", () => { dragging = false; });
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    function easeInOutCubic(t) {
+      return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    }
+
+    const clock = new THREE.Clock();
+    function animate() {
+      const t = clock.getElapsedTime();
+      const elapsed = (performance.now() - bloomStart) / 1000;
+
+      // Ciclo continuo: 0 -> 100% abre, luego respira y repite
+      const period = 11.0;
+      const pTime = elapsed % period;
+      let bloom = 0;
+      if (pTime < 5.2) {
+        bloom = pTime / 5.2;
+      } else if (pTime < 8.4) {
+        bloom = 1 + Math.sin((pTime - 5.2) * 2.0) * 0.06;
+      } else {
+        bloom = 1 - (pTime - 8.4) / 2.6;
+      }
+      statusEl.textContent = `bloom ${Math.max(0, Math.min(100, Math.round(bloom * 100)))}%`;
+
+      for (const p of petalPivots) {
+        const localT = easeInOutCubic(Math.max(0, Math.min(1, (bloom - p.delay * 0.45) / 0.55)));
+        const r = p.baseR * (0.65 + localT * 0.72);
+        p.pivot.position.set(Math.cos(p.angle) * r, p.y, Math.sin(p.angle) * r);
+        p.pivot.rotation.x = p.closedTilt + (p.openTilt - p.closedTilt) * localT + Math.sin(t * 1.3 + p.delay * 5) * 0.015;
+      }
+
+      roseGroup.rotation.x = 0;
+
+      if (autoTour) {
+        const cyc = (t % 18) / 18;
+        const zoomIn = (cyc > 0.35 && cyc < 0.85) ? Math.sin(((cyc - 0.35) / 0.5) * Math.PI) : 0;
+        // Centrado en X = 0 para que la flor nunca se vaya a un lado
+        camera.position.lerp(new THREE.Vector3(0, 1.45 + zoomIn * 1.45, 9.8 - zoomIn * 3.6), 0.05);
+        camera.lookAt(0, 0.85, 0);
+        roseGroup.rotation.y = t * 0.24;
+      } else {
+        roseGroup.rotation.y = userYaw;
+        camera.position.lerp(new THREE.Vector3(0, 1.35 + userPitch * 1.4, 9.4), 0.08);
+        camera.lookAt(0, 0.85, 0);
+      }
+
+      particles.rotation.y = t * 0.01;
+      renderer.render(scene, camera);
+      requestAnimationFrame(animate);
+    }
+    animate();
+  </script>
+</body>
+</html>
